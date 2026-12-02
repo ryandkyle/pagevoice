@@ -46,6 +46,18 @@ export class LocalPiperEngine {
   }
 }
 
+/** One-tap setups. Hosted ones need the user's own API key (stored only on their phone). */
+export const SERVER_PRESETS = {
+  deepinfra: { label: 'DeepInfra (Kokoro voices, about $1 per million characters)', url: 'https://api.deepinfra.com/v1/openai', model: 'hexgrad/Kokoro-82M', voice: 'af_heart', needsKey: true, keyUrl: 'https://deepinfra.com/dash/api_keys' },
+  openrouter: { label: 'OpenRouter (Kokoro voices)', url: 'https://openrouter.ai/api/v1', model: 'hexgrad/kokoro-82m', voice: 'af_heart', needsKey: true, keyUrl: 'https://openrouter.ai/settings/keys' },
+  openai: { label: 'OpenAI', url: 'https://api.openai.com', model: 'gpt-4o-mini-tts', voice: 'onyx', needsKey: true, keyUrl: 'https://platform.openai.com/api-keys' },
+  own: { label: 'My own Kokoro server', url: '', model: 'kokoro', voice: 'af_heart', needsKey: false },
+};
+
+/** Kokoro v1.0 English voices, offered when a server doesn't list its own. */
+export const KOKORO_VOICES = ['af_heart', 'af_bella', 'af_nicole', 'af_sarah', 'af_sky', 'am_michael', 'am_fenrir', 'am_puck', 'am_adam', 'bf_emma', 'bf_isabella', 'bm_george', 'bm_lewis', 'bm_fable'];
+export const OPENAI_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'];
+
 export class ServerEngine {
   /** cfg: { url, apiKey, model, voice, speed } */
   constructor(cfg) {
@@ -53,9 +65,15 @@ export class ServerEngine {
     this.controller = new AbortController();
   }
 
+  /**
+   * "https://api.openai.com" -> https://api.openai.com/v1/audio/speech
+   * "https://api.deepinfra.com/v1/openai" or "https://openrouter.ai/api/v1" -> base + /audio/speech
+   */
   static endpoint(url, path) {
-    const base = url.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
-    return `${base}/v1${path}`;
+    const base = url.trim().replace(/\/+$/, '');
+    let pathname = '';
+    try { pathname = new URL(base).pathname; } catch { /* leave as typed */ }
+    return /\/v1(\/|$)/.test(pathname) ? `${base}${path}` : `${base}/v1${path}`;
   }
 
   #headers() {

@@ -1,6 +1,17 @@
-# Run speech on your own computer
+# Make speech online instead of on the phone
 
-Use this if the phone gets warm or synthesis is slow. The phone sends text to your computer and gets audio back; OCR still happens on the phone.
+Use this if the phone gets warm or synthesis is slow. The phone sends text and gets audio back; OCR still happens on the phone.
+
+## Easiest: DeepInfra (no server, about 10¢ a month)
+
+DeepInfra hosts the same Kokoro voices with an OpenAI-compatible endpoint that browsers can call directly. It costs $0.99 per million characters, so a few pages a day comes to pennies a month.
+
+1. Create an account at https://deepinfra.com, add billing, and set a **spending limit**. Then create an API key at https://deepinfra.com/dash/api_keys.
+2. In the app, tap the voice name → **☁️ Online** → Service **DeepInfra**. Paste the key, tap **▶ Test**, then **Use server**.
+
+OpenRouter (same Kokoro voices and price) and OpenAI are also in the Service list. The key is stored only on that phone, and anyone using that phone's browser could read it. That's why the spending limit matters.
+
+## Run speech on your own computer
 
 PageVoice works with any OpenAI-compatible `POST /v1/audio/speech` server. Kokoro-FastAPI is the easiest choice. It has about 50 natural voices, runs on CPU or an NVIDIA GPU, and allows browser requests (CORS) by default.
 
@@ -26,12 +37,12 @@ The app is served over HTTPS, so phones refuse to call a plain `http://192.168�
 
 ## 3. Point the app at it
 
-In the app, tap the voice name, then **🖥️ My server**:
+In the app, tap the voice name → **☁️ Online** → Service **My own Kokoro server**:
 - **Server address:** `https://my-pc.your-tailnet.ts.net`
 - **Model:** `kokoro`
 - Tap **Find voices** and choose one. `af_heart` is a good default; `am_michael` and `bm_george` are deeper male voices.
 - Tap **▶ Test**, then **Use server**.
 
-## Using OpenAI instead
+## Other hosts for your own server
 
-Set the address to `https://api.openai.com`, paste your own API key, set the model to `gpt-4o-mini-tts`, and set the voice to e.g. `onyx`. The key is stored only on that phone. This is paid per use.
+You don't need a 24/7 box. Kokoro-FastAPI's CPU image can run on Google Cloud Run, which scales to zero and whose free tier likely covers light use; the first request after idle waits for the model to load. Modal's free monthly credits would also cover it. Vercel's container runtime is in beta and CPU-only, so it's possible but untested. Railway and Render cost about $25–40/month for an always-on 2 GB container, which isn't worth it next to DeepInfra.

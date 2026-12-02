@@ -76,3 +76,12 @@ test('truncate drops later chunks and resumes when replacements arrive', async (
   assert.equal(p.chunks[1].start, 10);
   assert.equal(ctx.started.filter((s) => !s.stopped).at(-1).buffer, p.chunks[1].buffer);
 });
+
+test('ServerEngine.endpoint handles bases with and without /v1', async () => {
+  const { ServerEngine } = await import('../src/engines.js');
+  assert.equal(ServerEngine.endpoint('https://api.openai.com', '/audio/speech'), 'https://api.openai.com/v1/audio/speech');
+  assert.equal(ServerEngine.endpoint('https://api.deepinfra.com/v1/openai/', '/audio/speech'), 'https://api.deepinfra.com/v1/openai/audio/speech');
+  assert.equal(ServerEngine.endpoint('https://openrouter.ai/api/v1', '/audio/speech'), 'https://openrouter.ai/api/v1/audio/speech');
+  assert.equal(ServerEngine.endpoint('https://pc.tail.ts.net', '/audio/voices'), 'https://pc.tail.ts.net/v1/audio/voices');
+  assert.equal(ServerEngine.endpoint('https://pc.tail.ts.net/v1', '/audio/speech'), 'https://pc.tail.ts.net/v1/audio/speech');
+});

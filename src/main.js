@@ -3,7 +3,7 @@ import { recognizeImage } from './ocr.js';
 import { chunkText } from './text.js';
 import { ChunkedAudioPlayer } from './player.js';
 import { setupVoicePicker, sampleTextFor, sampleUrl, shortLabel, loadCatalog } from './voices.js';
-import { LocalPiperEngine, ServerEngine } from './engines.js';
+import { LocalPiperEngine, ServerEngine, SERVER_PRESETS, KOKORO_VOICES, OPENAI_VOICES } from './engines.js';
 
 const DEFAULT_VOICE = 'en_US-hfc_female-medium';
 const CHARS_PER_SECOND = 15; // used only to estimate duration before all audio exists
@@ -105,7 +105,7 @@ let server = (() => {
 let mode = store.get('engine', 'local') === 'server' && server.url ? 'server' : 'local';
 
 function renderVoiceLabel() {
-  els.voiceLabel.textContent = mode === 'server' ? `🖥️ ${server.voice || 'Server'}` : shortLabel(voiceId);
+  els.voiceLabel.textContent = mode === 'server' ? `☁️ ${server.voice || 'Online'}` : shortLabel(voiceId);
 }
 renderVoiceLabel();
 
@@ -133,8 +133,28 @@ const tabs = els.voiceDialog.querySelectorAll('.seg button');
 const srv = {
   pane: $('server-pane'), local: $('local-pane'), url: $('srv-url'), key: $('srv-key'), model: $('srv-model'),
   voice: $('srv-voice'), voices: $('srv-voices'), speed: $('srv-speed'), speedVal: $('srv-speed-val'),
-  load: $('srv-load'), test: $('srv-test'), status: $('srv-status'),
+  load: $('srv-load'), test: $('srv-test'), status: $('srv-status'), preset: $('srv-preset'), keyHelp: $('srv-key-help'),
 };
+for (const [id, p] of Object.entries(SERVER_PRESETS)) srv.preset.add(new Option(p.label, id));
+function suggestVoices(model) {
+  const list = /kokoro/i.test(model) ? KOKORO_VOICES : /tts|gpt/i.test(model) ? OPENAI_VOICES : [];
+  srv.voices.replaceChildren(...list.map((n) => new Option(n, n)));
+}
+function renderKeyHelp() {
+  const p = SERVER_PRESETS[srv.preset.value];
+  srv.keyHelp.hidden = !p?.needsKey;
+  if (p?.needsKey) {
+    srv.keyHelp.replaceChildren('Needs your own API key: ', Object.assign(document.createElement('a'), { href: p.keyUrl, target: '_blank', rel: 'noopener', textContent: 'get one here' }), '. Set a spending limit on it.');
+  }
+}
+srv.preset.onchange = () => {
+  const p = SERVER_PRESETS[srv.preset.value];
+  srv.url.value = p.url; srv.model.value = p.model; srv.voice.value = p.voice;
+  suggestVoices(p.model);
+  renderKeyHelp();
+  srv.status.textContent = p.url ? '' : 'Enter your server\'s https:// address (see docs/SERVER.md).';
+};
+srv.model.onchange = () => suggestVoices(srv.model.value);
 function showTab(which) {
   for (const t of tabs) t.setAttribute('aria-selected', String(t.dataset.mode === which));
   srv.local.hidden = which !== 'local';
@@ -142,10 +162,14 @@ function showTab(which) {
 }
 for (const t of tabs) t.onclick = () => showTab(t.dataset.mode);
 function fillServerForm() {
+  srv.preset.value = server.preset ?? (Object.entries(SERVER_PRESETS).find(([, p]) => p.url && p.url === server.url)?.[0] ?? 'deepinfra');
+  if (!server.url) { srv.preset.onchange(); return; }
+  suggestVoices(server.model);
+  renderKeyHelp();
   srv.url.value = server.url; srv.key.value = server.apiKey; srv.model.value = server.model;
   srv.voice.value = server.voice; srv.speed.value = server.speed; srv.speedVal.textContent = `${Number(server.speed).toFixed(2)}×`;
 }
-const formCfg = () => ({ url: srv.url.value.trim(), apiKey: srv.key.value.trim(), model: srv.model.value.trim() || 'kokoro', voice: srv.voice.value.trim(), speed: Number(srv.speed.value) });
+const formCfg = () => ({ preset: srv.preset.value, url: srv.url.value.trim(), apiKey: srv.key.value.trim(), model: srv.model.value.trim() || 'kokoro', voice: srv.voice.value.trim(), speed: Number(srv.speed.value) });
 function checkUrl(cfg) {
   if (!/^https:\/\//i.test(cfg.url) && !/^http:\/\/(localhost|127\.0\.0\.1)/i.test(cfg.url)) {
     srv.status.textContent = 'The address must start with https:// (phones block plain http from this page).';
@@ -159,9 +183,9 @@ srv.load.onclick = async () => {
   if (!checkUrl(cfg)) return;
   srv.status.textContent = 'Looking for voices…';
   const names = await ServerEngine.listVoices(cfg);
-  srv.voices.replaceChildren(...names.map((n) => new Option(n, n)));
+  if (names.length) srv.voices.replaceChildren(...names.map((n) => new Option(n, n)));
   if (names.length && !names.includes(srv.voice.value)) srv.voice.value = names[0];
-  srv.status.textContent = names.length ? `Found ${names.length} voices. Tap the Voice box to pick one.` : "Connected, but the server didn't list voices. Type a voice name.";
+  srv.status.textContent = names.length ? `Found ${names.length} voices. Tap the Voice box to pick one.` : "This service doesn't list its voices; tap the Voice box for common ones.";
 };
 srv.test.onclick = async () => {
   const cfg = formCfg();
@@ -180,6 +204,7 @@ srv.pane.onsubmit = (e) => {
   e.preventDefault();
   const cfg = formCfg();
   if (!cfg.url) { srv.status.textContent = 'Enter the server address first.'; return; }
+  if (SERVER_PRESETS[cfg.preset]?.needsKey && !cfg.apiKey) { srv.status.textContent = 'Paste your API key first.'; return; }
   if (!checkUrl(cfg)) return;
   server = cfg;
   mode = 'server';

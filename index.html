@@ -88,7 +88,7 @@
     </div>
     <div class="seg" role="tablist">
       <button data-mode="local" role="tab">📱 On this phone</button>
-      <button data-mode="server" role="tab">🖥️ My server</button>
+      <button data-mode="server" role="tab">☁️ Online</button>
     </div>
 
     <div id="local-pane">
@@ -98,7 +98,9 @@
     </div>
 
     <form id="server-pane" hidden>
-      <p class="hint">Speech is made on a computer you run (or a service like OpenAI) instead of the phone. Works with any OpenAI-compatible text-to-speech server, such as Kokoro-FastAPI. The address must start with https://. Settings stay on this phone.</p>
+      <p class="hint">Speech is made by an online service or your own computer instead of the phone, so the phone stays cool. Pick a service, paste its key, and tap Test. Settings and keys stay on this phone.</p>
+      <label>Service <select id="srv-preset"></select></label>
+      <p id="srv-key-help" class="hint" hidden></p>
       <label>Server address <input id="srv-url" type="url" inputmode="url" autocomplete="off" placeholder="https://my-pc.tailnet.ts.net" /></label>
       <label>API key <span class="muted">(only if your server needs one)</span> <input id="srv-key" type="password" autocomplete="off" /></label>
       <label>Model <input id="srv-model" autocomplete="off" placeholder="kokoro" /></label>
