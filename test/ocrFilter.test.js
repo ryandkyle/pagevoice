@@ -17,7 +17,7 @@ const para = (lines) => ({
 const body = (y) => line(y, 200, 'the quick brown fox jumps over the lazy dog again'.split(' ').map((t) => [t, 92]));
 
 test('keeps body text, drops margin scribbles, noise words and junk lines', () => {
-  const main = para([body(0), body(50), line(100, 200, [['every', 90], ['Ilo', 30], ['quiet', 91], ['b', 60], ['moment', 93], ['a', 88], ['.,~', 70]]), body(150)]);
+  const main = para([body(0), body(50), line(100, 200, [['every', 90], ['Ilo', 20], ['quiet', 91], ['b', 60], ['moment', 93], ['a', 88], ['.,~', 70]]), body(150)]);
   const margin = para([line(60, 10, [['Bu', 55], ['spiti', 50]])]);
   const scribble = para([line(400, 200, [['mmwnwm', 20], ['vwvv', 25]])]);
   const { text, dropped } = filterOcrBlocks([{ paragraphs: [main, margin, scribble] }]);
@@ -30,4 +30,9 @@ test('narrow but confident paragraphs (e.g. a short closing line) are kept', () 
   const short = para([line(200, 200, [['The', 95], ['end.', 95]])]);
   const { text } = filterOcrBlocks([{ paragraphs: [para([body(0), body(50), body(100)]), short] }]);
   assert.match(text, /The end\.$/);
+});
+
+test('turns a lone | between words into I', () => {
+  const p = para([body(0), body(50), line(100, 200, [['However,', 95], ['|', 70], ['would', 96], ['suggest', 96]])]);
+  assert.match(filterOcrBlocks([{ paragraphs: [p] }]).text, /However, I would suggest/);
 });

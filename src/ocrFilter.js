@@ -19,7 +19,7 @@ const letters = (t) => (t.match(/\p{L}/gu) ?? []).length;
  * @returns {{ text: string, kept: number, dropped: number }} kept/dropped are word counts
  */
 export function filterOcrBlocks(blocks, opt = {}) {
-  const minWordConf = opt.minWordConf ?? 45;
+  const minWordConf = opt.minWordConf ?? 30;
   const minLineConf = opt.minLineConf ?? 55;
   const minParaConf = opt.minParaConf ?? 60;
 
@@ -32,6 +32,16 @@ export function filterOcrBlocks(blocks, opt = {}) {
   const ref = good.length >= 3 ? good : lines;
   const bodyHeight = median(ref.map(height));
   const bodyWidth = median(ref.map(width));
+
+  // Typical gap between words; marks far past the end (or before the start) of a line are
+  // usually bits of the facing page, the gutter or the page edge, not words.
+  const gaps = lines.flatMap((l) => (l.words ?? []).slice(1).map((w, i) => w.bbox.x0 - l.words[i].bbox.x1)).filter((g) => g > 0);
+  const edgeGap = Math.max(3 * median(gaps), bodyHeight * 1.2, 1);
+
+  // Running header: the page's first line, short, with a page number or no lowercase-starting words.
+  const firstLine = lines[0];
+  const isHeader = (l) => l === firstLine && lines.length > 3 && (l.words ?? []).length <= 6 &&
+    ((l.words ?? []).some((w) => /^\d{1,4}$/.test(w.text)) || (l.words ?? []).every((w) => !/^\p{Ll}/u.test(w.text)));
 
   let kept = 0;
   let dropped = 0;
@@ -49,14 +59,17 @@ export function filterOcrBlocks(blocks, opt = {}) {
 
     const lineTexts = [];
     for (const l of p.lines) {
-      const words = l.words ?? [];
-      if (l.confidence < minLineConf || letters(l.text) < 2) {
+      // A lone "|" between two words is almost always the pronoun I.
+      const words = (l.words ?? []).map((w, i, ws) => (w.text === '|' && i > 0 && i < ws.length - 1 ? { ...w, text: 'I', confidence: Math.max(w.confidence, 80) } : w));
+      if (l.confidence < minLineConf || letters(l.text) < 2 || isHeader(l)) {
         dropped += words.length;
         continue;
       }
-      const keptWords = words.filter((w) => {
+      const keptWords = words.filter((w, i) => {
         const t = w.text.trim();
-        const ok = t &&
+        const isolated = (i === words.length - 1 && i > 0 && w.bbox.x0 - words[i - 1].bbox.x1 > edgeGap) ||
+          (i === 0 && words.length > 1 && words[1].bbox.x0 - w.bbox.x1 > edgeGap);
+        const ok = t && !(isolated && w.confidence < 80) &&
           w.confidence >= minWordConf &&
           // lone stray letters ("b", "p") are almost always noise unless very confident
           !(letters(t) === 1 && t.replace(/[^\p{L}]/gu, '').length === 1 && !KEEP_SINGLE.has(t.replace(/[^\p{L}&]/gu, '')) && w.confidence < 85) &&

@@ -48,15 +48,20 @@ export class LocalPiperEngine {
 
 /** One-tap setups. Hosted ones need the user's own API key (stored only on their phone). */
 export const SERVER_PRESETS = {
-  deepinfra: { label: 'DeepInfra (Kokoro voices, about $1 per million characters)', url: 'https://api.deepinfra.com/v1/openai', model: 'hexgrad/Kokoro-82M', voice: 'af_heart', needsKey: true, keyUrl: 'https://deepinfra.com/dash/api_keys' },
-  openrouter: { label: 'OpenRouter (Kokoro voices)', url: 'https://openrouter.ai/api/v1', model: 'hexgrad/kokoro-82m', voice: 'af_heart', needsKey: true, keyUrl: 'https://openrouter.ai/settings/keys' },
-  openai: { label: 'OpenAI', url: 'https://api.openai.com', model: 'gpt-4o-mini-tts', voice: 'onyx', needsKey: true, keyUrl: 'https://platform.openai.com/api-keys' },
-  own: { label: 'My own Kokoro server', url: '', model: 'kokoro', voice: 'af_heart', needsKey: false },
+  deepinfra: { label: 'DeepInfra (Kokoro voices, about $1 per million characters)', url: 'https://api.deepinfra.com/v1/openai', model: 'hexgrad/Kokoro-82M', voice: 'af_heart', ocrModel: 'Qwen/Qwen3-VL-30B-A3B-Instruct', needsKey: true, keyUrl: 'https://deepinfra.com/dash/api_keys' },
+  openrouter: { label: 'OpenRouter (Kokoro voices)', url: 'https://openrouter.ai/api/v1', model: 'hexgrad/kokoro-82m', voice: 'af_heart', ocrModel: 'qwen/qwen3-vl-30b-a3b-instruct', needsKey: true, keyUrl: 'https://openrouter.ai/settings/keys' },
+  openai: { label: 'OpenAI', url: 'https://api.openai.com', model: 'gpt-4o-mini-tts', voice: 'onyx', ocrModel: 'gpt-4.1-mini', needsKey: true, keyUrl: 'https://platform.openai.com/api-keys' },
+  own: { label: 'My own Kokoro server', url: '', model: 'kokoro', voice: 'af_heart', ocrModel: '', needsKey: false },
 };
 
 /** Kokoro v1.0 English voices, offered when a server doesn't list its own. */
 export const KOKORO_VOICES = ['af_heart', 'af_bella', 'af_nicole', 'af_sarah', 'af_sky', 'am_michael', 'am_fenrir', 'am_puck', 'am_adam', 'bf_emma', 'bf_isabella', 'bm_george', 'bm_lewis', 'bm_fable'];
 export const OPENAI_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'];
+
+const PAGE_PROMPT = 'Transcribe only the main body text of this book page as plain text. '
+  + 'Omit running headers, page numbers, footnote markers, handwriting and margin notes. '
+  + 'Join words hyphenated across line breaks. Merge lines into paragraphs separated by one blank line. '
+  + 'If the photo shows two pages, transcribe the left page first. Output only the text, nothing else.';
 
 export class ServerEngine {
   /** cfg: { url, apiKey, model, voice, speed } */
@@ -106,6 +111,39 @@ export class ServerEngine {
       throw new Error(`Server said ${res.status}${detail ? `: ${detail}` : ''}`);
     }
     return res.arrayBuffer();
+  }
+
+  /**
+   * Read a page photo with a vision model via OpenAI-compatible chat completions.
+   * Handles curved pages far better than Tesseract and skips headers/page numbers.
+   */
+  static async readPage(cfg, imageDataUrl, signal) {
+    const res = await fetch(ServerEngine.endpoint(cfg.url, '/chat/completions'), {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}) },
+      body: JSON.stringify({
+        model: cfg.ocrModel,
+        temperature: 0,
+        max_tokens: 4000,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'image_url', image_url: { url: imageDataUrl } },
+            { type: 'text', text: PAGE_PROMPT },
+          ],
+        }],
+      }),
+    });
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).slice(0, 200);
+      throw new Error(`Page reading failed (${res.status})${detail ? `: ${detail}` : ''}`);
+    }
+    const data = await res.json();
+    const text = data.choices?.[0]?.message?.content ?? '';
+    return (Array.isArray(text) ? text.map((p) => p.text ?? '').join('') : text)
+      .replace(/^```[a-z]*\n?|```$/gm, '')
+      .trim();
   }
 
   /** Voice names from the server (Kokoro-FastAPI / Speaches style), or [] if it doesn't list them. */

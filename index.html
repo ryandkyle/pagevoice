@@ -39,7 +39,8 @@
         <input id="gallery" type="file" accept="image/*" multiple hidden />
       </label>
       <label class="append"><input id="append" type="checkbox" checked /> Add to existing text</label>
-      <label class="append"><input id="skip-unclear" type="checkbox" checked /> Skip unclear words (handwriting, margin notes)</label>
+      <label class="append">Read photos <select id="ocr-mode"><option value="local">on this phone</option><option value="online">online (more accurate)</option></select></label>
+      <label class="append" id="skip-unclear-row"><input id="skip-unclear" type="checkbox" checked /> Skip unclear words (handwriting, margin notes)</label>
     </section>
 
     <div id="status" class="status" hidden>
@@ -106,6 +107,7 @@
       <label>Model <input id="srv-model" autocomplete="off" placeholder="kokoro" /></label>
       <label>Voice <input id="srv-voice" list="srv-voices" autocomplete="off" placeholder="af_heart" /></label>
       <datalist id="srv-voices"></datalist>
+      <label>Page-reading model <span class="muted">(for "Read photos online")</span> <input id="srv-ocr-model" autocomplete="off" placeholder="Qwen/Qwen3-VL-30B-A3B-Instruct" /></label>
       <label>Speed <span id="srv-speed-val" class="muted">1.0×</span> <input id="srv-speed" type="range" min="0.7" max="1.5" step="0.05" value="1" /></label>
       <div class="row">
         <button id="srv-load" type="button" class="btn">Find voices</button>

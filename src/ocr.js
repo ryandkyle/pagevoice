@@ -68,13 +68,26 @@ async function preprocess(file, { binarize = true } = {}) {
  * With `skipUnclear` (default), low-confidence fragments (handwriting, margin notes, smudges) are dropped.
  * Returns { text, dropped } where dropped is the number of words removed.
  */
-export async function recognizeImage(file, onProgress = () => {}, { skipUnclear = true, binarize = true } = {}) {
+export async function recognizeImage(file, onProgress = () => {}, { skipUnclear = true, binarize = true, debug = false } = {}) {
   progressListener = (m) => onProgress(m.progress ?? 0, m.status ?? '');
   onProgress(0, 'preparing image');
   const canvas = await preprocess(file, { binarize });
   const worker = await getWorker();
   const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+  if (debug) return { blocks: data.blocks };
   if (!skipUnclear || !data.blocks) return { text: cleanOcrText(data.text), dropped: 0 };
   const { text, dropped } = filterOcrBlocks(data.blocks);
   return { text, dropped };
+}
+
+/** Resize a photo for a vision model: enough detail for small print, small enough to upload fast. */
+export async function photoToDataUrl(file, maxSide = 2000) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  return canvas.toDataURL('image/jpeg', 0.85);
 }

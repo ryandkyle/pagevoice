@@ -1,5 +1,5 @@
 import './style.css';
-import { recognizeImage } from './ocr.js';
+import { recognizeImage, photoToDataUrl } from './ocr.js';
 import { chunkText } from './text.js';
 import { ChunkedAudioPlayer } from './player.js';
 import { setupVoicePicker, sampleTextFor, sampleUrl, shortLabel, loadCatalog } from './voices.js';
@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   voice: $('voice'), voiceLabel: $('voice-label'), voiceDialog: $('voice-dialog'),
   welcome: $('welcome'), welcomeClose: $('welcome-close'), install: $('install'), iosHint: $('ios-hint'),
-  camera: $('camera'), gallery: $('gallery'), append: $('append'), skipUnclear: $('skip-unclear'),
+  camera: $('camera'), gallery: $('gallery'), append: $('append'), skipUnclear: $('skip-unclear'), ocrMode: $('ocr-mode'), skipUnclearRow: $('skip-unclear-row'),
   status: $('status'), statusText: $('status-text'), statusBar: $('status-bar'),
   editView: $('edit-view'), readView: $('read-view'), text: $('text'),
   read: $('read'), clear: $('clear'), back: $('back'), chunks: $('chunks'),
@@ -61,6 +61,15 @@ if (isIos && !standalone) els.iosHint.hidden = false;
 els.text.value = store.get('text', '');
 els.skipUnclear.checked = store.get('skipUnclear', '1') === '1';
 els.skipUnclear.onchange = () => store.set('skipUnclear', els.skipUnclear.checked ? '1' : '0');
+function canReadOnline() { return Boolean(server.url && server.ocrModel); }
+function renderOcrMode() {
+  const online = els.ocrMode.querySelector('option[value=online]');
+  online.disabled = !canReadOnline();
+  online.textContent = canReadOnline() ? 'online (more accurate)' : 'online (set up an online service first)';
+  if (!canReadOnline()) els.ocrMode.value = 'local';
+  els.skipUnclearRow.hidden = els.ocrMode.value === 'online';
+}
+els.ocrMode.onchange = () => { store.set('ocrMode', els.ocrMode.value); renderOcrMode(); };
 els.text.oninput = () => store.set('text', els.text.value);
 els.clear.onclick = () => {
   if (els.text.value && !confirm('Clear all the text?')) return;
@@ -76,6 +85,15 @@ async function handleImages(files) {
   try {
     for (let i = 0; i < files.length; i++) {
       const label = files.length > 1 ? `Reading page ${i + 1} of ${files.length}` : 'Reading the page';
+      if (els.ocrMode.value === 'online') {
+        try {
+          showStatus(`${label} online…`, null);
+          texts.push(await ServerEngine.readPage(server, await photoToDataUrl(files[i])));
+          continue;
+        } catch (err) {
+          showStatus(`Online reading failed (${err.message ?? err}). Reading on the phone instead…`, null);
+        }
+      }
       const result = await recognizeImage(files[i], (p, status) => {
         const recognizing = status === 'recognizing text';
         showStatus(recognizing ? `${label}…` : `${label} (getting ready, first time takes longer)…`, recognizing ? p : null);
@@ -100,8 +118,13 @@ els.gallery.onchange = (e) => { handleImages([...e.target.files]); e.target.valu
 // ---------- voice ----------
 let voiceId = store.get('voice', DEFAULT_VOICE);
 let server = (() => {
-  try { return { url: '', apiKey: '', model: 'kokoro', voice: '', speed: 1, ...JSON.parse(store.get('server', '{}')) }; } catch { return { url: '', apiKey: '', model: 'kokoro', voice: '', speed: 1 }; }
+  const base = { url: '', apiKey: '', model: 'kokoro', voice: '', speed: 1, ocrModel: '' };
+  try { return { ...base, ...JSON.parse(store.get('server', '{}')) }; } catch { return base; }
 })();
+if (!server.ocrModel) {
+  const preset = SERVER_PRESETS[server.preset] ?? Object.values(SERVER_PRESETS).find((p) => p.url && p.url === server.url);
+  if (preset?.ocrModel) server.ocrModel = preset.ocrModel;
+}
 let mode = store.get('engine', 'local') === 'server' && server.url ? 'server' : 'local';
 
 function renderVoiceLabel() {
@@ -133,7 +156,7 @@ const tabs = els.voiceDialog.querySelectorAll('.seg button');
 const srv = {
   pane: $('server-pane'), local: $('local-pane'), url: $('srv-url'), key: $('srv-key'), model: $('srv-model'),
   voice: $('srv-voice'), voices: $('srv-voices'), speed: $('srv-speed'), speedVal: $('srv-speed-val'),
-  load: $('srv-load'), test: $('srv-test'), status: $('srv-status'), preset: $('srv-preset'), keyHelp: $('srv-key-help'),
+  load: $('srv-load'), ocrModel: $('srv-ocr-model'), test: $('srv-test'), status: $('srv-status'), preset: $('srv-preset'), keyHelp: $('srv-key-help'),
 };
 for (const [id, p] of Object.entries(SERVER_PRESETS)) srv.preset.add(new Option(p.label, id));
 function suggestVoices(model) {
@@ -149,7 +172,7 @@ function renderKeyHelp() {
 }
 srv.preset.onchange = () => {
   const p = SERVER_PRESETS[srv.preset.value];
-  srv.url.value = p.url; srv.model.value = p.model; srv.voice.value = p.voice;
+  srv.url.value = p.url; srv.model.value = p.model; srv.voice.value = p.voice; srv.ocrModel.value = p.ocrModel ?? '';
   suggestVoices(p.model);
   renderKeyHelp();
   srv.status.textContent = p.url ? '' : 'Enter your server\'s https:// address (see docs/SERVER.md).';
@@ -167,9 +190,9 @@ function fillServerForm() {
   suggestVoices(server.model);
   renderKeyHelp();
   srv.url.value = server.url; srv.key.value = server.apiKey; srv.model.value = server.model;
-  srv.voice.value = server.voice; srv.speed.value = server.speed; srv.speedVal.textContent = `${Number(server.speed).toFixed(2)}×`;
+  srv.voice.value = server.voice; srv.ocrModel.value = server.ocrModel ?? ''; srv.speed.value = server.speed; srv.speedVal.textContent = `${Number(server.speed).toFixed(2)}×`;
 }
-const formCfg = () => ({ preset: srv.preset.value, url: srv.url.value.trim(), apiKey: srv.key.value.trim(), model: srv.model.value.trim() || 'kokoro', voice: srv.voice.value.trim(), speed: Number(srv.speed.value) });
+const formCfg = () => ({ preset: srv.preset.value, url: srv.url.value.trim(), apiKey: srv.key.value.trim(), model: srv.model.value.trim() || 'kokoro', voice: srv.voice.value.trim(), ocrModel: srv.ocrModel.value.trim(), speed: Number(srv.speed.value) });
 function checkUrl(cfg) {
   if (!/^https:\/\//i.test(cfg.url) && !/^http:\/\/(localhost|127\.0\.0\.1)/i.test(cfg.url)) {
     srv.status.textContent = 'The address must start with https:// (phones block plain http from this page).';
@@ -210,6 +233,8 @@ srv.pane.onsubmit = (e) => {
   mode = 'server';
   store.set('server', JSON.stringify(server));
   store.set('engine', 'server');
+  if (canReadOnline() && store.get('ocrMode', '') !== 'local') els.ocrMode.value = 'online';
+  renderOcrMode();
   els.voiceDialog.close();
   voiceChanged();
 };
@@ -221,6 +246,8 @@ els.voice.onclick = () => {
   picker.open();
 };
 loadCatalog().catch(() => {}); // warm the list
+els.ocrMode.value = store.get('ocrMode', '') !== 'local' && canReadOnline() ? 'online' : 'local';
+renderOcrMode();
 
 // ---------- audio + TTS pipeline ----------
 let ctx = null;
