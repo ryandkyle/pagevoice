@@ -2,7 +2,8 @@ import './style.css';
 import { recognizeImage } from './ocr.js';
 import { chunkText } from './text.js';
 import { ChunkedAudioPlayer } from './player.js';
-import { setupVoicePicker, sampleTextFor, shortLabel, loadCatalog } from './voices.js';
+import { setupVoicePicker, sampleTextFor, sampleUrl, shortLabel, loadCatalog } from './voices.js';
+import { LocalPiperEngine, ServerEngine } from './engines.js';
 
 const DEFAULT_VOICE = 'en_US-hfc_female-medium';
 const CHARS_PER_SECOND = 15; // used only to estimate duration before all audio exists
@@ -11,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   voice: $('voice'), voiceLabel: $('voice-label'), voiceDialog: $('voice-dialog'),
   welcome: $('welcome'), welcomeClose: $('welcome-close'), install: $('install'), iosHint: $('ios-hint'),
-  camera: $('camera'), gallery: $('gallery'), append: $('append'),
+  camera: $('camera'), gallery: $('gallery'), append: $('append'), skipUnclear: $('skip-unclear'),
   status: $('status'), statusText: $('status-text'), statusBar: $('status-bar'),
   editView: $('edit-view'), readView: $('read-view'), text: $('text'),
   read: $('read'), clear: $('clear'), back: $('back'), chunks: $('chunks'),
@@ -58,6 +59,8 @@ if (isIos && !standalone) els.iosHint.hidden = false;
 
 // ---------- text ----------
 els.text.value = store.get('text', '');
+els.skipUnclear.checked = store.get('skipUnclear', '1') === '1';
+els.skipUnclear.onchange = () => store.set('skipUnclear', els.skipUnclear.checked ? '1' : '0');
 els.text.oninput = () => store.set('text', els.text.value);
 els.clear.onclick = () => {
   if (els.text.value && !confirm('Clear all the text?')) return;
@@ -69,19 +72,24 @@ els.clear.onclick = () => {
 async function handleImages(files) {
   if (!files?.length) return;
   const texts = [];
+  let dropped = 0;
   try {
     for (let i = 0; i < files.length; i++) {
       const label = files.length > 1 ? `Reading page ${i + 1} of ${files.length}` : 'Reading the page';
-      texts.push(await recognizeImage(files[i], (p, status) => {
+      const result = await recognizeImage(files[i], (p, status) => {
         const recognizing = status === 'recognizing text';
         showStatus(recognizing ? `${label}…` : `${label} (getting ready, first time takes longer)…`, recognizing ? p : null);
-      }));
+      }, { skipUnclear: els.skipUnclear.checked });
+      texts.push(result.text);
+      dropped += result.dropped;
     }
     const newText = texts.filter(Boolean).join('\n\n');
     const existing = els.text.value.trim();
     els.text.value = els.append.checked && existing ? `${existing}\n\n${newText}` : newText;
     store.set('text', els.text.value);
-    showStatus(newText ? null : 'No words found. Try again with good light, holding the phone flat above the page.', 0);
+    if (!newText) showStatus('No words found. Try again with good light, holding the phone flat above the page.', 0);
+    else if (dropped) showStatus(`Skipped ${dropped} unclear word${dropped === 1 ? '' : 's'}. Untick "Skip unclear words" to keep everything.`, 1);
+    else showStatus(null);
   } catch (err) {
     showStatus(`Couldn't read the photo: ${err.message ?? err}. Check your internet connection the first time you use the app.`, 0);
   }
@@ -91,27 +99,108 @@ els.gallery.onchange = (e) => { handleImages([...e.target.files]); e.target.valu
 
 // ---------- voice ----------
 let voiceId = store.get('voice', DEFAULT_VOICE);
-function renderVoiceLabel() { els.voiceLabel.textContent = shortLabel(voiceId); }
+let server = (() => {
+  try { return { url: '', apiKey: '', model: 'kokoro', voice: '', speed: 1, ...JSON.parse(store.get('server', '{}')) }; } catch { return { url: '', apiKey: '', model: 'kokoro', voice: '', speed: 1 }; }
+})();
+let mode = store.get('engine', 'local') === 'server' && server.url ? 'server' : 'local';
+
+function renderVoiceLabel() {
+  els.voiceLabel.textContent = mode === 'server' ? `🖥️ ${server.voice || 'Server'}` : shortLabel(voiceId);
+}
 renderVoiceLabel();
+
+/** Settings changed while reading: keep what's been heard, re-voice from the current piece on. */
+function voiceChanged() {
+  renderVoiceLabel();
+  if (!els.readView.hidden && player) revoiceFrom(player.chunks.length ? player.currentIndex : 0);
+}
 
 const picker = setupVoicePicker(els.voiceDialog, {
   current: () => voiceId,
   onChoose(id) {
-    if (id === voiceId) return;
+    const changed = id !== voiceId || mode !== 'local';
     voiceId = id;
+    mode = 'local';
     store.set('voice', id);
-    renderVoiceLabel();
-    if (!els.readView.hidden && player) revoiceFrom(player.chunks.length ? player.currentIndex : 0);
+    store.set('engine', 'local');
+    if (changed) voiceChanged();
   },
   onPreview: previewVoice,
 });
-els.voice.onclick = () => picker.open();
+
+// Engine tabs + server form (in the same dialog)
+const tabs = els.voiceDialog.querySelectorAll('.seg button');
+const srv = {
+  pane: $('server-pane'), local: $('local-pane'), url: $('srv-url'), key: $('srv-key'), model: $('srv-model'),
+  voice: $('srv-voice'), voices: $('srv-voices'), speed: $('srv-speed'), speedVal: $('srv-speed-val'),
+  load: $('srv-load'), test: $('srv-test'), status: $('srv-status'),
+};
+function showTab(which) {
+  for (const t of tabs) t.setAttribute('aria-selected', String(t.dataset.mode === which));
+  srv.local.hidden = which !== 'local';
+  srv.pane.hidden = which !== 'server';
+}
+for (const t of tabs) t.onclick = () => showTab(t.dataset.mode);
+function fillServerForm() {
+  srv.url.value = server.url; srv.key.value = server.apiKey; srv.model.value = server.model;
+  srv.voice.value = server.voice; srv.speed.value = server.speed; srv.speedVal.textContent = `${Number(server.speed).toFixed(2)}×`;
+}
+const formCfg = () => ({ url: srv.url.value.trim(), apiKey: srv.key.value.trim(), model: srv.model.value.trim() || 'kokoro', voice: srv.voice.value.trim(), speed: Number(srv.speed.value) });
+function checkUrl(cfg) {
+  if (!/^https:\/\//i.test(cfg.url) && !/^http:\/\/(localhost|127\.0\.0\.1)/i.test(cfg.url)) {
+    srv.status.textContent = 'The address must start with https:// (phones block plain http from this page).';
+    return false;
+  }
+  return true;
+}
+srv.speed.oninput = () => { srv.speedVal.textContent = `${Number(srv.speed.value).toFixed(2)}×`; };
+srv.load.onclick = async () => {
+  const cfg = formCfg();
+  if (!checkUrl(cfg)) return;
+  srv.status.textContent = 'Looking for voices…';
+  const names = await ServerEngine.listVoices(cfg);
+  srv.voices.replaceChildren(...names.map((n) => new Option(n, n)));
+  if (names.length && !names.includes(srv.voice.value)) srv.voice.value = names[0];
+  srv.status.textContent = names.length ? `Found ${names.length} voices. Tap the Voice box to pick one.` : "Connected, but the server didn't list voices. Type a voice name.";
+};
+srv.test.onclick = async () => {
+  const cfg = formCfg();
+  if (!checkUrl(cfg)) return;
+  srv.status.textContent = 'Asking the server to speak…';
+  ensureAudio();
+  try {
+    const audio = await new ServerEngine(cfg).synthesize('Hello! This is how I sound reading your book.');
+    await playBuffer(await ctx.decodeAudioData(audio));
+    srv.status.textContent = 'Works. Tap "Use server" to read with it.';
+  } catch (err) {
+    srv.status.textContent = err.message ?? String(err);
+  }
+};
+srv.pane.onsubmit = (e) => {
+  e.preventDefault();
+  const cfg = formCfg();
+  if (!cfg.url) { srv.status.textContent = 'Enter the server address first.'; return; }
+  if (!checkUrl(cfg)) return;
+  server = cfg;
+  mode = 'server';
+  store.set('server', JSON.stringify(server));
+  store.set('engine', 'server');
+  els.voiceDialog.close();
+  voiceChanged();
+};
+
+els.voice.onclick = () => {
+  fillServerForm();
+  srv.status.textContent = '';
+  showTab(mode);
+  picker.open();
+};
 loadCatalog().catch(() => {}); // warm the list
 
 // ---------- audio + TTS pipeline ----------
 let ctx = null;
 let player = null;
-let worker = null;
+let engine = null;
 let session = 0; // bumps on every (re)start, so stale results are ignored
 let chunkTexts = [];
 
@@ -124,47 +213,60 @@ function ensureAudio() {
   }
 }
 
-function newTtsWorker(id, onProgress) {
-  const w = new Worker(new URL('./tts.worker.js', import.meta.url), { type: 'module' });
-  w.postMessage({ type: 'init', voiceId: id });
-  w.addEventListener('message', (e) => {
-    if (e.data.type === 'progress') onProgress?.(e.data.total ? e.data.loaded / e.data.total : null);
-  });
-  return w;
-}
-
-/** (Re)generate audio for chunkTexts[fromIndex..] with the current voice. */
+/** (Re)generate audio for chunkTexts[fromIndex..] with the current engine and voice. */
 function synthesizeFrom(fromIndex, { autoplay }) {
-  worker?.terminate(); // cancels anything still queued
+  engine?.dispose(); // cancels anything still queued or in flight
   const mySession = ++session;
-  worker = newTtsWorker(voiceId, (p) => mySession === session && showStatus('Downloading the voice (only the first time)…', p));
-  showStatus('Getting the voice ready…', null);
+  const live = () => mySession === session;
+  if (mode === 'server') {
+    engine = new ServerEngine(server);
+    showStatus('Asking your server for speech…', null);
+  } else {
+    engine = new LocalPiperEngine(voiceId, (p) => {
+      if (!live()) return;
+      if (p === 1) showStatus(null);
+      else showStatus('Downloading the voice (only the first time)…', p);
+    });
+    showStatus('Getting the voice ready…', null);
+  }
+  const myEngine = engine;
 
   const decoded = new Map();
   let next = fromIndex;
   let started = !autoplay;
+  let failed = false;
 
-  worker.addEventListener('message', async (e) => {
-    if (mySession !== session) return;
-    const msg = e.data;
-    if (msg.type === 'ready') showStatus(null);
-    else if (msg.type === 'error') showStatus(`Speech failed: ${msg.message}`, 0);
-    else if (msg.type === 'audio') {
-      const buffer = await ctx.decodeAudioData(msg.wav);
-      if (mySession !== session) return;
-      decoded.set(msg.id, buffer);
-      while (decoded.has(next)) {
-        player.append(decoded.get(next));
-        decoded.delete(next);
-        els.chunks.children[next]?.classList.add('ready');
-        next++;
-      }
-      if (next === chunkTexts.length) player.markComplete();
-      if (!started) { started = true; player.play(); }
-      render();
+  const onAudio = async (id, encoded) => {
+    const buffer = await ctx.decodeAudioData(encoded);
+    if (!live()) return;
+    if (id === fromIndex) showStatus(null);
+    decoded.set(id, buffer);
+    while (decoded.has(next)) {
+      player.append(decoded.get(next));
+      decoded.delete(next);
+      els.chunks.children[next]?.classList.add('ready');
+      next++;
     }
-  });
-  for (let id = fromIndex; id < chunkTexts.length; id++) worker.postMessage({ type: 'synth', id, text: chunkTexts[id] });
+    if (next === chunkTexts.length) player.markComplete();
+    if (!started) { started = true; player.play(); }
+    render();
+  };
+  const onError = (err) => {
+    if (!live() || failed || err?.name === 'AbortError' || err?.message === 'cancelled') return;
+    failed = true;
+    showStatus(`Speech failed: ${err.message ?? err}`, 0);
+  };
+
+  // The phone's worker runs one piece at a time anyway; a server can work ahead on two.
+  const ids = chunkTexts.map((_, i) => i).slice(fromIndex);
+  const workers = mode === 'server' ? 2 : ids.length;
+  const pump = async () => {
+    while (ids.length && live() && !failed) {
+      const id = ids.shift();
+      try { await onAudio(id, await myEngine.synthesize(chunkTexts[id])); } catch (err) { onError(err); }
+    }
+  };
+  for (let i = 0; i < Math.min(workers, ids.length); i++) pump();
 }
 
 function startReading() {
@@ -180,7 +282,6 @@ function startReading() {
   synthesizeFrom(0, { autoplay: true });
 }
 
-/** Voice changed mid-read: keep what's already been heard, re-voice from the current piece on. */
 function revoiceFrom(index) {
   for (let i = index; i < els.chunks.children.length; i++) els.chunks.children[i].classList.remove('ready');
   player.truncate(index);
@@ -188,33 +289,48 @@ function revoiceFrom(index) {
 }
 
 let previewSource = null;
+let previewAudio = null;
+function stopPreviews() {
+  try { previewSource?.stop(); } catch { /* not started */ }
+  previewAudio?.pause();
+}
+function playBuffer(buffer) {
+  stopPreviews();
+  return new Promise((resolve) => {
+    previewSource = ctx.createBufferSource();
+    previewSource.buffer = buffer;
+    previewSource.connect(ctx.destination);
+    previewSource.onended = resolve;
+    previewSource.start();
+  });
+}
+
+/** Play the voice's ready-made sample clip (~80 KB). Only if that fails, synthesize one locally. */
 async function previewVoice(id) {
   ensureAudio();
   const wasPlaying = player.playing;
   player.pause();
-  previewSource?.stop();
-  const w = newTtsWorker(id, (p) => showStatus('Downloading voice for preview…', p));
+  stopPreviews();
   try {
-    const wav = await new Promise((resolve, reject) => {
-      w.onmessage = (e) => {
-        if (e.data.type === 'audio') resolve(e.data.wav);
-        if (e.data.type === 'error') reject(new Error(e.data.message));
-      };
-      w.postMessage({ type: 'synth', id: 0, text: sampleTextFor(id) });
+    const url = sampleUrl(id);
+    if (!url) throw new Error('no sample');
+    previewAudio = new Audio(url);
+    await previewAudio.play();
+    await new Promise((resolve, reject) => {
+      previewAudio.onended = resolve;
+      previewAudio.onpause = resolve;
+      previewAudio.onerror = () => reject(new Error('sample failed'));
     });
-    showStatus(null);
-    const buffer = await ctx.decodeAudioData(wav);
-    await new Promise((resolve) => {
-      previewSource = ctx.createBufferSource();
-      previewSource.buffer = buffer;
-      previewSource.connect(ctx.destination);
-      previewSource.onended = resolve;
-      previewSource.start();
-    });
-  } catch (err) {
-    showStatus(`Preview failed: ${err.message ?? err}`, 0);
+  } catch {
+    const local = new LocalPiperEngine(id, (p) => showStatus(p === 1 ? null : 'No sample clip found, downloading the voice to preview…', p));
+    try {
+      await playBuffer(await ctx.decodeAudioData(await local.synthesize(sampleTextFor(id))));
+    } catch (err) {
+      showStatus(`Preview failed: ${err.message ?? err}`, 0);
+    } finally {
+      local.dispose();
+    }
   } finally {
-    w.terminate();
     if (wasPlaying) player.play();
   }
 }

@@ -1,6 +1,6 @@
 // Voice catalog + picker dialog: every Piper voice, grouped by language, with preview,
 // download size, "downloaded" marker, and delete-to-free-space.
-import { voices as fetchVoices, stored, remove, PATH_MAP } from '@mintplex-labs/piper-tts-web';
+import { voices as fetchVoices, stored, remove, PATH_MAP, HF_BASE } from '@mintplex-labs/piper-tts-web';
 
 const QUALITY_ORDER = { high: 0, medium: 1, low: 2, x_low: 3 };
 const SAMPLE_TEXT = {
@@ -37,6 +37,12 @@ export async function loadCatalog() {
       || (QUALITY_ORDER[a.quality] ?? 9) - (QUALITY_ORDER[b.quality] ?? 9)
       || a.name.localeCompare(b.name));
   return catalog;
+}
+
+/** Pre-made ~80 KB sample clip that ships next to every Piper voice, so previews don't need the model. */
+export function sampleUrl(voiceId) {
+  const path = PATH_MAP[voiceId];
+  return path ? `${HF_BASE}/${path.replace(/[^/]+$/, '')}samples/speaker_0.mp3` : null;
 }
 
 export function sampleTextFor(voiceId) {
