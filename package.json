@@ -1,0 +1,22 @@
+{
+  "name": "pagevoice",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Photograph a page, OCR it, and listen with gapless chunked TTS and 5/10/30s seek.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@mintplex-labs/piper-tts-web": "1.0.5",
+    "onnxruntime-web": "1.18.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
